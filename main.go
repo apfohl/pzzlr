@@ -1,0 +1,524 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/help"
+	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/list"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/fsnotify/fsnotify"
+
+	"github.com/apfohl/pzzlr/library/ipc"
+)
+
+type projectSelectedMessage string
+type taskSelectedMessage string
+type buildOutputMessage struct {
+	output  string
+	isError bool
+}
+type taskOutputMessage ipc.TaskOutput
+type watcherReadyMessage *fsnotify.Watcher
+type fileChangeMessage string
+
+type viewState int
+
+const (
+	projectListView viewState = iota
+	taskListView
+	taskRunningView
+)
+
+type model struct {
+	state            viewState
+	workingDirectory string
+	projects         list.Model
+	tasks            list.Model
+	selectedProject  string
+	selectedTask     string
+	buildOutput      string
+	viewport         viewport.Model
+	taskOutput       ipc.TaskOutput
+	watcher          *fsnotify.Watcher
+	fileChanged      chan struct{}
+	keys             keyMap
+	help             help.Model
+	width            int
+	height           int
+}
+
+type keyMap struct {
+	Up    key.Binding
+	Down  key.Binding
+	Enter key.Binding
+	Back  key.Binding
+	Quit  key.Binding
+}
+
+func (k keyMap) ShortHelp() []key.Binding {
+	return []key.Binding{k.Up, k.Down, k.Enter, k.Back, k.Quit}
+}
+
+func (k keyMap) FullHelp() [][]key.Binding {
+	return [][]key.Binding{
+		{k.Up, k.Down, k.Enter},
+		{k.Back, k.Quit},
+	}
+}
+
+var (
+	keys    keyMap
+	program *tea.Program
+)
+
+func init() {
+	keys = keyMap{
+		Up: key.NewBinding(
+			key.WithKeys("up", "k"),
+			key.WithHelp("↑/k", "up"),
+		),
+		Down: key.NewBinding(
+			key.WithKeys("down", "j"),
+			key.WithHelp("↓/j", "down"),
+		),
+		Enter: key.NewBinding(
+			key.WithKeys("enter"),
+			key.WithHelp("enter", "select"),
+		),
+		Back: key.NewBinding(
+			key.WithKeys("esc", "backspace"),
+			key.WithHelp("esc", "back"),
+		),
+		Quit: key.NewBinding(
+			key.WithKeys("ctrl+c", "q"),
+			key.WithHelp("q", "quit"),
+		),
+	}
+}
+
+type item string
+
+func (i item) FilterValue() string { return string(i) }
+func (i item) Title() string       { return string(i) }
+func (i item) Description() string { return "" }
+
+func initialModel() model {
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		log.Fatalf("Error getting working directory: %v\n", err)
+	}
+
+	projects := getSubDirectories(workingDirectory)
+	projectItems := make([]list.Item, len(projects))
+	for i, p := range projects {
+		projectItems[i] = item(p)
+	}
+
+	d := list.NewDefaultDelegate()
+	d.ShowDescription = false
+	d.SetHeight(1)
+
+	projectList := list.New(projectItems, d, 0, 0)
+	projectList.Title = "Projects"
+
+	taskList := list.New([]list.Item{}, d, 0, 0)
+	taskList.Title = "Tasks"
+
+	vp := viewport.New(0, 0)
+
+	return model{
+		state:            projectListView,
+		workingDirectory: workingDirectory,
+		projects:         projectList,
+		tasks:            taskList,
+		viewport:         vp,
+		keys:             keys,
+		help:             help.New(),
+		fileChanged:      make(chan struct{}, 1),
+	}
+}
+
+func getSubDirectories(path string) []string {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return []string{}
+	}
+
+	var directories []string
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && entry.Name() != "library" && entry.Name() != "inputs" {
+			directories = append(directories, entry.Name())
+		}
+	}
+
+	return directories
+}
+
+func (m model) Init() tea.Cmd {
+	return nil
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch message := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = message.Width
+		m.height = message.Height
+
+		mainWidth := (m.width * 2) / 3
+
+		m.projects.SetSize(mainWidth-4, m.height-6)
+		m.tasks.SetSize(mainWidth-4, m.height-6)
+
+		helpView := m.help.ShortHelpView(m.keys.ShortHelp())
+		helpHeight := lipgloss.Height(helpView)
+
+		m.viewport.Width = mainWidth - 4
+		m.viewport.Height = m.height - 2 - helpHeight - 2
+
+		return m, nil
+
+	case tea.KeyMsg:
+		switch {
+		case key.Matches(message, m.keys.Quit):
+			if m.watcher != nil {
+				if err := m.watcher.Close(); err != nil {
+					log.Printf("Error closing watcher: %v\n", err)
+				}
+			}
+
+			return m, tea.Quit
+
+		case key.Matches(message, m.keys.Back):
+			switch m.state {
+			case taskListView:
+				m.state = projectListView
+				m.selectedProject = ""
+
+				return m, nil
+
+			case taskRunningView:
+				if m.watcher != nil {
+					if err := m.watcher.Close(); err != nil {
+						log.Printf("Error closing watcher: %v\n", err)
+					}
+
+					m.watcher = nil
+				}
+
+				m.state = taskListView
+				m.selectedTask = ""
+				m.buildOutput = ""
+				m.taskOutput = ipc.TaskOutput{}
+
+				return m, nil
+
+			default:
+				return m, nil
+			}
+
+		case key.Matches(message, m.keys.Enter):
+			switch m.state {
+			case projectListView:
+				if i, ok := m.projects.SelectedItem().(item); ok {
+					return m, func() tea.Msg {
+						return projectSelectedMessage(i)
+					}
+				}
+
+			case taskListView:
+				if i, ok := m.tasks.SelectedItem().(item); ok {
+					return m, func() tea.Msg {
+						return taskSelectedMessage(i)
+					}
+				}
+
+			default:
+				return m, nil
+			}
+		}
+
+	case projectSelectedMessage:
+		m.selectedProject = string(message)
+		m.state = taskListView
+
+		taskPath := filepath.Join(m.workingDirectory, m.selectedProject)
+		tasks := getSubDirectories(taskPath)
+		taskItems := make([]list.Item, len(tasks))
+		for i, t := range tasks {
+			taskItems[i] = item(t)
+		}
+
+		m.tasks.SetItems(taskItems)
+
+		return m, nil
+
+	case taskSelectedMessage:
+		m.selectedTask = string(message)
+		m.state = taskRunningView
+
+		return m, tea.Batch(runTask(m), watchTaskDir(m))
+
+	case buildOutputMessage:
+		m.buildOutput = message.output
+		m.viewport.SetContent(m.buildOutput)
+		m.viewport.GotoBottom()
+
+		if message.isError {
+			m.taskOutput = ipc.TaskOutput{}
+		}
+
+		return m, nil
+
+	case taskOutputMessage:
+		m.taskOutput = ipc.TaskOutput(message)
+
+		return m, nil
+
+	case watcherReadyMessage:
+		m.watcher = message
+
+		return m, nil
+
+	case fileChangeMessage:
+		return m, runTask(m)
+	}
+
+	var cmd tea.Cmd
+	switch m.state {
+	case projectListView:
+		m.projects, cmd = m.projects.Update(msg)
+	case taskListView:
+		m.tasks, cmd = m.tasks.Update(msg)
+	case taskRunningView:
+		m.viewport, cmd = m.viewport.Update(msg)
+	default:
+		return m, nil
+	}
+
+	return m, cmd
+}
+
+func runTask(m model) tea.Cmd {
+	return func() tea.Msg {
+		taskPath := filepath.Join(m.workingDirectory, m.selectedProject, m.selectedTask)
+		mainPath := filepath.Join(taskPath, "main.go")
+
+		command := exec.Command("go", "run", mainPath)
+		command.Dir = taskPath
+
+		var stdout, stderr bytes.Buffer
+		command.Stdout = &stdout
+		command.Stderr = &stderr
+		err := command.Run()
+
+		if err != nil {
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Build error:\n%s", stdout.String()),
+				isError: true,
+			}
+		}
+
+		var taskOutput ipc.TaskOutput
+		if err = json.Unmarshal(stdout.Bytes(), &taskOutput); err != nil {
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error parsing output:\n%s\n\nRaw output:\n%s", err, stdout.String()),
+				isError: true,
+			}
+		}
+
+		var buildMessage buildOutputMessage
+
+		if stderr.Len() > 0 {
+			buildMessage = buildOutputMessage{
+				output:  stderr.String(),
+				isError: false,
+			}
+		} else {
+			buildMessage = buildOutputMessage{
+				output:  "Build successful",
+				isError: false,
+			}
+		}
+
+		return tea.Batch(
+			func() tea.Msg { return buildMessage },
+			func() tea.Msg { return taskOutputMessage(taskOutput) },
+		)()
+	}
+}
+
+func watchTaskDir(m model) tea.Cmd {
+	return func() tea.Msg {
+		if m.watcher != nil {
+			if err := m.watcher.Close(); err != nil {
+				log.Printf("Error closing watcher: %v\n", err)
+			}
+		}
+
+		watcher, err := fsnotify.NewWatcher()
+		if err != nil {
+			log.Printf("Error creating watcher: %v\n", err)
+			return nil
+		}
+
+		taskPath := filepath.Join(m.workingDirectory, m.selectedProject, m.selectedTask)
+
+		if err = watcher.Add(taskPath); err != nil {
+			log.Printf("Error adding watcher: %v\n", err)
+			_ = watcher.Close()
+			return nil
+		}
+
+		go func(ch chan<- struct{}, w *fsnotify.Watcher) {
+			for {
+				select {
+				case event, ok := <-w.Events:
+					if !ok {
+						return
+					}
+
+					if event.Op&(fsnotify.Write|fsnotify.Create) != 0 {
+						if filepath.Ext(event.Name) != ".go" {
+							continue
+						}
+
+						time.Sleep(100 * time.Millisecond)
+
+						select {
+						case ch <- struct{}{}:
+						default:
+						}
+					}
+
+				case err, ok := <-w.Errors:
+					if !ok {
+						return
+					}
+
+					log.Printf("Watcher error: %v\n", err)
+				}
+			}
+		}(m.fileChanged, watcher)
+
+		go func(ch <-chan struct{}) {
+			for range ch {
+				program.Send(fileChangeMessage("changed"))
+			}
+		}(m.fileChanged)
+
+		return watcherReadyMessage(watcher)
+	}
+}
+
+func (m model) View() string {
+	if m.width == 0 {
+		return "Loading..."
+	}
+
+	mainWidth := (m.width * 2) / 3
+	sideWidth := m.width - mainWidth
+
+	mainStyle := lipgloss.NewStyle().
+		Width(mainWidth - 2).
+		Height(m.height - 2).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("63"))
+
+	sideStyle := lipgloss.NewStyle().
+		Width(sideWidth - 2).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("63"))
+
+	var mainPanel string
+	switch m.state {
+	case projectListView:
+		mainPanel = m.projects.View()
+	case taskListView:
+		mainPanel = m.tasks.View()
+	case taskRunningView:
+		mainPanel = m.viewport.View()
+	}
+
+	solutionPanel := renderSolutions(m.taskOutput)
+	timingPanel := renderTimings(m.taskOutput)
+
+	helpView := m.help.ShortHelpView(m.keys.ShortHelp())
+	helpHeight := lipgloss.Height(helpView)
+
+	sideHeight := m.height - 4 - helpHeight
+	solutionHeight := sideHeight / 2
+	timingHeight := sideHeight - solutionHeight
+
+	solutionBox := sideStyle.
+		Height(solutionHeight).
+		Render(solutionPanel)
+
+	timingBox := sideStyle.
+		Height(timingHeight).
+		Render(timingPanel)
+
+	mainBox := mainStyle.
+		Height(m.height - 2 - helpHeight).
+		Render(mainPanel)
+
+	sidePanel := lipgloss.JoinVertical(lipgloss.Top, solutionBox, timingBox)
+
+	content := lipgloss.JoinHorizontal(lipgloss.Top, mainBox, sidePanel)
+
+	return lipgloss.JoinVertical(lipgloss.Top, content, helpView)
+}
+
+func renderSolutions(output ipc.TaskOutput) string {
+	if len(output.Parts) == 0 {
+		return "No solutions yet..."
+	}
+
+	var builder strings.Builder
+	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Solutions") + "\n\n")
+
+	for _, part := range output.Parts {
+		builder.WriteString(fmt.Sprintf("%s: %s\n",
+			lipgloss.NewStyle().Foreground(lipgloss.Color("205")).Render(part.Name),
+			lipgloss.NewStyle().Foreground(lipgloss.Color("86")).Render(part.Solution),
+		))
+	}
+
+	return builder.String()
+}
+
+func renderTimings(output ipc.TaskOutput) string {
+	if len(output.Parts) == 0 {
+		return "No timings yet..."
+	}
+
+	var builder strings.Builder
+	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Timings") + "\n\n")
+
+	for _, part := range output.Parts {
+		ms := float64(part.Duration) / 1000.0
+		builder.WriteString(fmt.Sprintf("%s: %.3f ms\n",
+			lipgloss.NewStyle().Foreground(lipgloss.Color("205")).Render(part.Name),
+			ms,
+		))
+	}
+
+	return builder.String()
+}
+
+func main() {
+	program = tea.NewProgram(initialModel(), tea.WithAltScreen())
+	if _, err := program.Run(); err != nil {
+		log.Fatalf("Error: %v\n", err)
+	}
+}

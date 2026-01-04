@@ -1,0 +1,3 @@
+Darxel,Qalzris,Xillith,Xaneldrin,Adalvyr,Orygyth,Kygyth,Jalthar,Skarcoryx,Wynox,Karthvor,Gorathkyris,Ilmargarath,Valryn,Glynnfal,Adalxaril,Sarnindor,Fentyr,Thazkynar,Myndbryn
+
+L8,R6,L19,R19,L14,R14,L16,R11,L15,R17,L5,R15,L5,R13,L5,R9,L5,R13,L5,R16,L19,R7,L9,R14,L12,R5,L12,R17,L11

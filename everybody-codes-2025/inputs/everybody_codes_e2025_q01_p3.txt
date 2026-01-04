@@ -1,0 +1,3 @@
+Tharndaros,Jaerdravor,Elvaridris,Cragaris,Dorzor,Arakhynd,Galkryth,Hazdax,Ryssfarin,Qyranixis,Morfal,Drelketh,Pylarlar,Kazzyth,Paldaris,Kronrax,Rahnylor,Vornzris,Silardith,Rythloris,Irynulth,Vancarth,Dalverax,Falaelor,Balor,Urzor,Agnarmal,Elarxal,Glynnloris,Caeljorath
+
+L37,R28,L30,R13,L43,R47,L33,R5,L20,R8,L29,R36,L32,R49,L29,R31,L17,R37,L42,R35,L5,R33,L5,R47,L5,R38,L5,R7,L5,R34,L5,R47,L5,R24,L5,R17,L5,R40,L5,R10,L19,R31,L47,R31,L42,R16,L41,R29,L42,R17,L46,R40,L6,R15,L10,R15,L49,R22,L35
