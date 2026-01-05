@@ -131,18 +131,22 @@ func initialModel() model {
 
 	projectList := list.New(projectItems, d, 0, 0)
 	projectList.Title = "Projects"
+	projectList.SetShowHelp(false)
+	projectList.KeyMap.Quit.SetEnabled(false)
+	projectList.KeyMap.Filter.SetEnabled(false)
 
 	taskList := list.New([]list.Item{}, d, 0, 0)
 	taskList.Title = "Tasks"
-
-	vp := viewport.New(0, 0)
+	taskList.SetShowHelp(false)
+	taskList.KeyMap.Quit.SetEnabled(false)
+	taskList.KeyMap.Filter.SetEnabled(false)
 
 	return model{
 		state:            projectListView,
 		workingDirectory: workingDirectory,
 		projects:         projectList,
 		tasks:            taskList,
-		viewport:         vp,
+		viewport:         viewport.New(0, 0),
 		keys:             keys,
 		help:             help.New(),
 		fileChanged:      make(chan struct{}, 1),
@@ -517,8 +521,7 @@ func renderTimings(output ipc.TaskOutput) string {
 }
 
 func main() {
-	program = tea.NewProgram(initialModel(), tea.WithAltScreen())
-	if _, err := program.Run(); err != nil {
+	if _, err := tea.NewProgram(initialModel(), tea.WithAltScreen()).Run(); err != nil {
 		log.Fatalf("Error: %v\n", err)
 	}
 }
