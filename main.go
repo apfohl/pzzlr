@@ -327,8 +327,12 @@ func runTask(m model) tea.Cmd {
 		err := command.Run()
 
 		if err != nil {
+			output := stderr.String()
+			if output == "" {
+				output = stdout.String()
+			}
 			return buildOutputMessage{
-				output:  fmt.Sprintf("Build error:\n%s", stdout.String()),
+				output:  fmt.Sprintf("Build error:\n%s", output),
 				isError: true,
 			}
 		}
@@ -521,7 +525,8 @@ func renderTimings(output ipc.TaskOutput) string {
 }
 
 func main() {
-	if _, err := tea.NewProgram(initialModel(), tea.WithAltScreen()).Run(); err != nil {
+	program = tea.NewProgram(initialModel(), tea.WithAltScreen())
+	if _, err := program.Run(); err != nil {
 		log.Fatalf("Error: %v\n", err)
 	}
 }
