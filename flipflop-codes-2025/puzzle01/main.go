@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/apfohl/pzzlr/flipflop-codes-2025/inputs"
 	"github.com/apfohl/pzzlr/library/files"
@@ -33,7 +34,17 @@ func solvePart2() string {
 }
 
 func solvePart3() string {
-	return ""
+	count := 0
+
+	for _, line := range files.Lines(inputs.Inputs, "puzzle01.txt") {
+		c := len(line) / 2
+
+		if !strings.Contains(line, "e") {
+			count += c
+		}
+	}
+
+	return fmt.Sprintf("%d", count)
 }
 
 func main() {
