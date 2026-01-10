@@ -291,7 +291,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, tea.Quit
 			}
-			
+
 			if key.Matches(message, m.keys.Back) {
 				switch m.state {
 				case newProjectFormView:
@@ -310,7 +310,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 			}
-			
+
 			// Handle form-specific keys
 			if key.Matches(message, m.keys.Enter) {
 				switch m.state {
@@ -333,7 +333,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, createTask(m, taskName, numParts)
 				}
 			}
-			
+
 			// Handle field navigation for task form
 			if m.state == newTaskFormView {
 				if key.Matches(message, m.keys.NextField) {
@@ -347,7 +347,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					return m, nil
 				}
-				
+
 				if key.Matches(message, m.keys.PrevField) {
 					m.focusedInput = (m.focusedInput - 1 + 2) % 2
 					if m.focusedInput == 0 {
@@ -360,7 +360,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 			}
-			
+
 			// Let all other keys pass through to the text input
 			var cmd tea.Cmd
 			if m.state == newProjectFormView {
@@ -374,7 +374,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, cmd
 		}
-		
+
 		// Handle global keybindings for non-form views
 		switch {
 		case key.Matches(message, m.keys.Quit):
@@ -457,15 +457,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.state == projectListView {
 				m.state = newProjectFormView
 
-				// Get last project name and strip year
-				defaultName := ""
-				items := m.projects.Items()
-				if len(items) > 0 {
-					lastProject := items[len(items)-1].(item)
-					defaultName = stripYear(string(lastProject))
-				}
-
-				m.nameInput.SetValue(defaultName)
+				m.nameInput.SetValue("")
+				m.nameInput.Placeholder = "Project name (e.g., advent-of-code-2026)"
 				m.nameInput.Focus()
 				return m, nil
 			} else if m.state == taskListView {
@@ -480,6 +473,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 				m.nameInput.SetValue(defaultName)
+				m.nameInput.Placeholder = "Task name (e.g., day01, quest01, puzzle01)"
 				m.partsInput.SetValue("")
 				m.focusedInput = 0
 				m.nameInput.Focus()
@@ -863,16 +857,16 @@ func renderNewTaskForm(m model) string {
 
 func renderNewProjectForm(m model) string {
 	var builder strings.Builder
-	
+
 	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Create New Project"))
 	builder.WriteString("\n\n")
-	
+
 	builder.WriteString("Project name (e.g., advent-of-code-2026, everybody-codes-2026):\n")
 	builder.WriteString(m.nameInput.View())
 	builder.WriteString("\n\n")
-	
+
 	builder.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("Press Enter to create, Esc to cancel"))
-	
+
 	return builder.String()
 }
 
@@ -978,7 +972,7 @@ func createTask(m model, taskName string, numParts int) tea.Cmd {
 func createProject(m model, projectName string) tea.Cmd {
 	return func() tea.Msg {
 		projectDir := filepath.Join(m.workingDirectory, projectName)
-		
+
 		// Create project directory
 		if err := os.MkdirAll(projectDir, 0755); err != nil {
 			log.Printf("Error creating project directory: %v\n", err)
@@ -987,7 +981,7 @@ func createProject(m model, projectName string) tea.Cmd {
 				isError: true,
 			}
 		}
-		
+
 		// Create inputs directory
 		inputsDir := filepath.Join(projectDir, "inputs")
 		if err := os.MkdirAll(inputsDir, 0755); err != nil {
@@ -997,7 +991,7 @@ func createProject(m model, projectName string) tea.Cmd {
 				isError: true,
 			}
 		}
-		
+
 		// Create inputs.go from template
 		inputsGoPath := filepath.Join(inputsDir, "inputs.go")
 		tmplPath := filepath.Join(m.workingDirectory, "inputs_template.tmpl")
@@ -1009,7 +1003,7 @@ func createProject(m model, projectName string) tea.Cmd {
 				isError: true,
 			}
 		}
-		
+
 		if err := os.WriteFile(inputsGoPath, tmplContent, 0644); err != nil {
 			log.Printf("Error creating inputs.go: %v\n", err)
 			return buildOutputMessage{
@@ -1017,7 +1011,7 @@ func createProject(m model, projectName string) tea.Cmd {
 				isError: true,
 			}
 		}
-		
+
 		return projectCreatedMessage(projectName)
 	}
 }
