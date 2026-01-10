@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/list"
+	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -49,6 +50,8 @@ type model struct {
 	selectedTask     string
 	buildOutput      string
 	viewport         viewport.Model
+	spinner          spinner.Model
+	loading          bool
 	taskOutput       ipc.TaskOutput
 	watcher          *fsnotify.Watcher
 	fileChanged      chan struct{}
@@ -138,8 +141,12 @@ func initialModel() model {
 	taskList := list.New([]list.Item{}, d, 0, 0)
 	taskList.Title = "Tasks"
 	taskList.SetShowHelp(false)
-	taskList.KeyMap.Quit.SetEnabled(false)
 	taskList.KeyMap.Filter.SetEnabled(false)
+	taskList.KeyMap.Quit.SetEnabled(false)
+
+	s := spinner.New()
+	s.Spinner = spinner.Dot
+	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
 
 	return model{
 		state:            projectListView,
@@ -147,6 +154,7 @@ func initialModel() model {
 		projects:         projectList,
 		tasks:            taskList,
 		viewport:         viewport.New(0, 0),
+		spinner:          s,
 		keys:             keys,
 		help:             help.New(),
 		fileChanged:      make(chan struct{}, 1),
@@ -270,10 +278,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case taskSelectedMessage:
 		m.selectedTask = string(message)
 		m.state = taskRunningView
+		m.loading = true
 
-		return m, tea.Batch(runTask(m), watchTaskDir(m))
+		return m, tea.Batch(runTask(m), watchTaskDir(m), m.spinner.Tick)
 
 	case buildOutputMessage:
+		m.loading = false
 		m.buildOutput = message.output
 		m.viewport.SetContent(m.buildOutput)
 		m.viewport.GotoBottom()
@@ -295,7 +305,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case fileChangeMessage:
-		return m, runTask(m)
+		m.loading = true
+		return m, tea.Batch(runTask(m), m.spinner.Tick)
 	}
 
 	var cmd tea.Cmd
@@ -305,6 +316,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case taskListView:
 		m.tasks, cmd = m.tasks.Update(msg)
 	case taskRunningView:
+		if m.loading {
+			var spinnerCmd tea.Cmd
+			m.spinner, spinnerCmd = m.spinner.Update(msg)
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, tea.Batch(spinnerCmd, cmd)
+		}
 		m.viewport, cmd = m.viewport.Update(msg)
 	default:
 		return m, nil
@@ -455,7 +472,11 @@ func (m model) View() string {
 	case taskListView:
 		mainPanel = m.tasks.View()
 	case taskRunningView:
-		mainPanel = m.viewport.View()
+		if m.loading {
+			mainPanel = fmt.Sprintf("\n\n   %s Running task...", m.spinner.View())
+		} else {
+			mainPanel = m.viewport.View()
+		}
 	}
 
 	solutionPanel := renderSolutions(m.taskOutput)
