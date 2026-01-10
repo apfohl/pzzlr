@@ -8,13 +8,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -34,6 +37,7 @@ type watcherReadyMessage *fsnotify.Watcher
 type fileChangeMessage string
 type taskCancelledMessage struct{}
 type taskStartedMessage *exec.Cmd
+type taskCreatedMessage string
 
 type viewState int
 
@@ -41,6 +45,7 @@ const (
 	projectListView viewState = iota
 	taskListView
 	taskRunningView
+	newTaskFormView
 )
 
 type model struct {
@@ -62,15 +67,21 @@ type model struct {
 	help             help.Model
 	width            int
 	height           int
+	nameInput        textinput.Model
+	partsInput       textinput.Model
+	focusedInput     int
 }
 
 type keyMap struct {
-	Up     key.Binding
-	Down   key.Binding
-	Enter  key.Binding
-	Back   key.Binding
-	Cancel key.Binding
-	Quit   key.Binding
+	Up       key.Binding
+	Down     key.Binding
+	Enter    key.Binding
+	Back     key.Binding
+	Cancel   key.Binding
+	Quit     key.Binding
+	NewTask  key.Binding
+	NextField key.Binding
+	PrevField key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
@@ -78,16 +89,21 @@ func (k keyMap) ShortHelp() []key.Binding {
 }
 
 func (k keyMap) ShortHelpForState(state viewState, loading bool) []key.Binding {
-	bindings := []key.Binding{k.Up, k.Down}
-	if state != taskRunningView {
-		bindings = append(bindings, k.Enter)
+	switch state {
+	case newTaskFormView:
+		return []key.Binding{k.NextField, k.PrevField, k.Enter, k.Back, k.Quit}
+	case taskListView:
+		return []key.Binding{k.Up, k.Down, k.Enter, k.NewTask, k.Back, k.Quit}
+	case taskRunningView:
+		bindings := []key.Binding{k.Up, k.Down, k.Back}
+		if loading {
+			bindings = append(bindings, k.Cancel)
+		}
+		bindings = append(bindings, k.Quit)
+		return bindings
+	default:
+		return []key.Binding{k.Up, k.Down, k.Enter, k.Back, k.Quit}
 	}
-	bindings = append(bindings, k.Back)
-	if state == taskRunningView && loading {
-		bindings = append(bindings, k.Cancel)
-	}
-	bindings = append(bindings, k.Quit)
-	return bindings
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
@@ -127,6 +143,18 @@ func init() {
 		Quit: key.NewBinding(
 			key.WithKeys("ctrl+c", "q"),
 			key.WithHelp("q", "quit"),
+		),
+		NewTask: key.NewBinding(
+			key.WithKeys("n"),
+			key.WithHelp("n", "new task"),
+		),
+		NextField: key.NewBinding(
+			key.WithKeys("tab"),
+			key.WithHelp("tab", "next field"),
+		),
+		PrevField: key.NewBinding(
+			key.WithKeys("shift+tab"),
+			key.WithHelp("shift+tab", "prev field"),
 		),
 	}
 }
@@ -169,6 +197,17 @@ func initialModel() model {
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
 
+	nameInput := textinput.New()
+	nameInput.Placeholder = "Task name (e.g., day01, quest01, puzzle01)"
+	nameInput.Focus()
+	nameInput.CharLimit = 50
+	nameInput.Width = 50
+
+	partsInput := textinput.New()
+	partsInput.Placeholder = "Number of parts (e.g., 2)"
+	partsInput.CharLimit = 2
+	partsInput.Width = 50
+
 	return model{
 		state:            projectListView,
 		workingDirectory: workingDirectory,
@@ -179,6 +218,9 @@ func initialModel() model {
 		keys:             keys,
 		help:             help.New(),
 		fileChanged:      make(chan struct{}, 1),
+		nameInput:        nameInput,
+		partsInput:       partsInput,
+		focusedInput:     0,
 	}
 }
 
@@ -240,6 +282,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 				return m, nil
 
+			case newTaskFormView:
+				m.state = taskListView
+				m.nameInput.SetValue("")
+				m.partsInput.SetValue("")
+				m.focusedInput = 0
+				m.nameInput.Focus()
+				m.partsInput.Blur()
+
+				return m, nil
+
 			case taskRunningView:
 				if m.watcher != nil {
 					if err := m.watcher.Close(); err != nil {
@@ -294,7 +346,59 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				}
 
+			case newTaskFormView:
+				taskName := strings.TrimSpace(m.nameInput.Value())
+				partsStr := strings.TrimSpace(m.partsInput.Value())
+
+				if taskName == "" || partsStr == "" {
+					return m, nil
+				}
+
+				numParts, err := strconv.Atoi(partsStr)
+				if err != nil || numParts < 1 {
+					return m, nil
+				}
+
+				return m, createTask(m, taskName, numParts)
+
 			default:
+				return m, nil
+			}
+
+		case key.Matches(message, m.keys.NewTask):
+			if m.state == taskListView {
+				m.state = newTaskFormView
+				m.nameInput.SetValue("")
+				m.partsInput.SetValue("")
+				m.focusedInput = 0
+				m.nameInput.Focus()
+				m.partsInput.Blur()
+				return m, nil
+			}
+
+		case key.Matches(message, m.keys.NextField):
+			if m.state == newTaskFormView {
+				m.focusedInput = (m.focusedInput + 1) % 2
+				if m.focusedInput == 0 {
+					m.nameInput.Focus()
+					m.partsInput.Blur()
+				} else {
+					m.nameInput.Blur()
+					m.partsInput.Focus()
+				}
+				return m, nil
+			}
+
+		case key.Matches(message, m.keys.PrevField):
+			if m.state == newTaskFormView {
+				m.focusedInput = (m.focusedInput - 1 + 2) % 2
+				if m.focusedInput == 0 {
+					m.nameInput.Focus()
+					m.partsInput.Blur()
+				} else {
+					m.nameInput.Blur()
+					m.partsInput.Focus()
+				}
 				return m, nil
 			}
 		}
@@ -318,6 +422,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.selectedTask = string(message)
 		m.state = taskRunningView
 		m.loading = true
+
+		return m, tea.Batch(runTask(m), watchTaskDir(m), m.spinner.Tick)
+
+	case taskCreatedMessage:
+		taskName := string(message)
+		m.selectedTask = taskName
+		m.state = taskRunningView
+		m.loading = true
+
+		// Refresh task list
+		taskPath := filepath.Join(m.workingDirectory, m.selectedProject)
+		tasks := getSubDirectories(taskPath)
+		taskItems := make([]list.Item, len(tasks))
+		for i, t := range tasks {
+			taskItems[i] = item(t)
+		}
+		m.tasks.SetItems(taskItems)
 
 		return m, tea.Batch(runTask(m), watchTaskDir(m), m.spinner.Tick)
 
@@ -366,6 +487,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.projects, cmd = m.projects.Update(msg)
 	case taskListView:
 		m.tasks, cmd = m.tasks.Update(msg)
+	case newTaskFormView:
+		if m.focusedInput == 0 {
+			m.nameInput, cmd = m.nameInput.Update(msg)
+		} else {
+			m.partsInput, cmd = m.partsInput.Update(msg)
+		}
 	case taskRunningView:
 		if m.loading {
 			var spinnerCmd tea.Cmd
@@ -534,6 +661,8 @@ func (m model) View() string {
 		mainPanel = m.projects.View()
 	case taskListView:
 		mainPanel = m.tasks.View()
+	case newTaskFormView:
+		mainPanel = renderNewTaskForm(m)
 	case taskRunningView:
 		if m.loading {
 			mainPanel = fmt.Sprintf("\n\n   %s Running task...", m.spinner.View())
@@ -606,6 +735,117 @@ func renderTimings(output ipc.TaskOutput) string {
 	}
 
 	return builder.String()
+}
+
+func renderNewTaskForm(m model) string {
+	var builder strings.Builder
+	
+	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Create New Task"))
+	builder.WriteString("\n\n")
+	
+	builder.WriteString("Task name:\n")
+	builder.WriteString(m.nameInput.View())
+	builder.WriteString("\n\n")
+	
+	builder.WriteString("Number of parts:\n")
+	builder.WriteString(m.partsInput.View())
+	builder.WriteString("\n\n")
+	
+	builder.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("Press Enter to create, Esc to cancel"))
+	
+	return builder.String()
+}
+
+func createTask(m model, taskName string, numParts int) tea.Cmd {
+	return func() tea.Msg {
+		taskDir := filepath.Join(m.workingDirectory, m.selectedProject, taskName)
+		
+		// Create task directory
+		if err := os.MkdirAll(taskDir, 0755); err != nil {
+			log.Printf("Error creating task directory: %v\n", err)
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error creating task directory: %v", err),
+				isError: true,
+			}
+		}
+		
+		// Determine input file name based on project
+		inputFile := taskName + ".txt"
+		if strings.Contains(m.selectedProject, "advent-of-code") {
+			inputFile = taskName + ".txt"
+		} else if strings.Contains(m.selectedProject, "everybody-codes") {
+			inputFile = fmt.Sprintf("everybody_codes_e%s_%s_p1.txt", 
+				strings.TrimPrefix(m.selectedProject, "everybody-codes-"), 
+				taskName)
+		} else if strings.Contains(m.selectedProject, "flipflop-codes") {
+			inputFile = taskName + ".txt"
+		}
+		
+		// Parse template
+		tmplPath := filepath.Join(m.workingDirectory, "task_template.tmpl")
+		tmpl, err := template.ParseFiles(tmplPath)
+		if err != nil {
+			log.Printf("Error parsing template: %v\n", err)
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error parsing template: %v", err),
+				isError: true,
+			}
+		}
+		
+		// Create parts slice
+		parts := make([]int, numParts)
+		for i := range parts {
+			parts[i] = i + 1
+		}
+		
+		// Prepare template data
+		data := struct {
+			Project   string
+			InputFile string
+			Parts     []int
+		}{
+			Project:   m.selectedProject,
+			InputFile: inputFile,
+			Parts:     parts,
+		}
+		
+		// Create main.go
+		mainPath := filepath.Join(taskDir, "main.go")
+		f, err := os.Create(mainPath)
+		if err != nil {
+			log.Printf("Error creating main.go: %v\n", err)
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error creating main.go: %v", err),
+				isError: true,
+			}
+		}
+		defer f.Close()
+		
+		if err := tmpl.Execute(f, data); err != nil {
+			log.Printf("Error executing template: %v\n", err)
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error executing template: %v", err),
+				isError: true,
+			}
+		}
+		
+		// Create empty input file
+		inputsDir := filepath.Join(m.workingDirectory, m.selectedProject, "inputs")
+		if err := os.MkdirAll(inputsDir, 0755); err != nil {
+			log.Printf("Error creating inputs directory: %v\n", err)
+			// Don't fail on this, continue
+		}
+		
+		inputPath := filepath.Join(inputsDir, inputFile)
+		if _, err := os.Stat(inputPath); os.IsNotExist(err) {
+			if err := os.WriteFile(inputPath, []byte(""), 0644); err != nil {
+				log.Printf("Error creating input file: %v\n", err)
+				// Don't fail on this, continue
+			}
+		}
+		
+		return taskCreatedMessage(taskName)
+	}
 }
 
 func main() {

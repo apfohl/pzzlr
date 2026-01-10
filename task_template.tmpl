@@ -1,0 +1,25 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/apfohl/pzzlr/{{.Project}}/inputs"
+	"github.com/apfohl/pzzlr/library/files"
+	"github.com/apfohl/pzzlr/library/task"
+)
+{{range .Parts}}
+func solvePart{{.}}() string {
+	for _, line := range files.Lines(inputs.Inputs, "{{$.InputFile}}") {
+		// TODO: Implement solution
+		_ = line
+	}
+
+	return "0"
+}
+{{end}}
+func main() {
+	fmt.Println(task.Run([]task.Part{
+		{{range $i, $part := .Parts}}{{if $i}},
+		{{end}}solvePart{{$part}}{{end}},
+	}))
+}
