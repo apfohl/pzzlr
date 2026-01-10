@@ -38,6 +38,7 @@ type fileChangeMessage string
 type taskCancelledMessage struct{}
 type taskStartedMessage *exec.Cmd
 type taskCreatedMessage string
+type projectCreatedMessage string
 
 type viewState int
 
@@ -46,6 +47,7 @@ const (
 	taskListView
 	taskRunningView
 	newTaskFormView
+	newProjectFormView
 )
 
 type model struct {
@@ -73,15 +75,16 @@ type model struct {
 }
 
 type keyMap struct {
-	Up        key.Binding
-	Down      key.Binding
-	Enter     key.Binding
-	Back      key.Binding
-	Cancel    key.Binding
-	Quit      key.Binding
-	NewTask   key.Binding
-	NextField key.Binding
-	PrevField key.Binding
+	Up         key.Binding
+	Down       key.Binding
+	Enter      key.Binding
+	Back       key.Binding
+	Cancel     key.Binding
+	Quit       key.Binding
+	NewTask    key.Binding
+	NewProject key.Binding
+	NextField  key.Binding
+	PrevField  key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
@@ -90,10 +93,12 @@ func (k keyMap) ShortHelp() []key.Binding {
 
 func (k keyMap) ShortHelpForState(state viewState, loading bool) []key.Binding {
 	switch state {
-	case newTaskFormView:
+	case newTaskFormView, newProjectFormView:
 		return []key.Binding{k.NextField, k.PrevField, k.Enter, k.Back, k.Quit}
 	case taskListView:
 		return []key.Binding{k.Up, k.Down, k.Enter, k.NewTask, k.Back, k.Quit}
+	case projectListView:
+		return []key.Binding{k.Up, k.Down, k.Enter, k.NewProject, k.Quit}
 	case taskRunningView:
 		bindings := []key.Binding{k.Up, k.Down, k.Back}
 		if loading {
@@ -133,7 +138,7 @@ func init() {
 			key.WithHelp("enter", "select"),
 		),
 		Back: key.NewBinding(
-			key.WithKeys("esc", "backspace"),
+			key.WithKeys("esc"),
 			key.WithHelp("esc", "back"),
 		),
 		Cancel: key.NewBinding(
@@ -147,6 +152,10 @@ func init() {
 		NewTask: key.NewBinding(
 			key.WithKeys("n"),
 			key.WithHelp("n", "new task"),
+		),
+		NewProject: key.NewBinding(
+			key.WithKeys("n"),
+			key.WithHelp("n", "new project"),
 		),
 		NextField: key.NewBinding(
 			key.WithKeys("tab"),
@@ -271,6 +280,102 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		// Handle input fields first in form views
+		if m.state == newProjectFormView || m.state == newTaskFormView {
+			// Let Quit and Back work globally
+			if key.Matches(message, m.keys.Quit) {
+				if m.watcher != nil {
+					if err := m.watcher.Close(); err != nil {
+						log.Printf("Error closing watcher: %v\n", err)
+					}
+				}
+				return m, tea.Quit
+			}
+			
+			if key.Matches(message, m.keys.Back) {
+				switch m.state {
+				case newProjectFormView:
+					m.state = projectListView
+					m.nameInput.SetValue("")
+					m.focusedInput = 0
+					m.nameInput.Focus()
+					return m, nil
+				case newTaskFormView:
+					m.state = taskListView
+					m.nameInput.SetValue("")
+					m.partsInput.SetValue("")
+					m.focusedInput = 0
+					m.nameInput.Focus()
+					m.partsInput.Blur()
+					return m, nil
+				}
+			}
+			
+			// Handle form-specific keys
+			if key.Matches(message, m.keys.Enter) {
+				switch m.state {
+				case newProjectFormView:
+					projectName := strings.TrimSpace(m.nameInput.Value())
+					if projectName == "" {
+						return m, nil
+					}
+					return m, createProject(m, projectName)
+				case newTaskFormView:
+					taskName := strings.TrimSpace(m.nameInput.Value())
+					partsStr := strings.TrimSpace(m.partsInput.Value())
+					if taskName == "" || partsStr == "" {
+						return m, nil
+					}
+					numParts, err := strconv.Atoi(partsStr)
+					if err != nil || numParts < 1 {
+						return m, nil
+					}
+					return m, createTask(m, taskName, numParts)
+				}
+			}
+			
+			// Handle field navigation for task form
+			if m.state == newTaskFormView {
+				if key.Matches(message, m.keys.NextField) {
+					m.focusedInput = (m.focusedInput + 1) % 2
+					if m.focusedInput == 0 {
+						m.nameInput.Focus()
+						m.partsInput.Blur()
+					} else {
+						m.nameInput.Blur()
+						m.partsInput.Focus()
+					}
+					return m, nil
+				}
+				
+				if key.Matches(message, m.keys.PrevField) {
+					m.focusedInput = (m.focusedInput - 1 + 2) % 2
+					if m.focusedInput == 0 {
+						m.nameInput.Focus()
+						m.partsInput.Blur()
+					} else {
+						m.nameInput.Blur()
+						m.partsInput.Focus()
+					}
+					return m, nil
+				}
+			}
+			
+			// Let all other keys pass through to the text input
+			var cmd tea.Cmd
+			if m.state == newProjectFormView {
+				m.nameInput, cmd = m.nameInput.Update(msg)
+			} else if m.state == newTaskFormView {
+				if m.focusedInput == 0 {
+					m.nameInput, cmd = m.nameInput.Update(msg)
+				} else {
+					m.partsInput, cmd = m.partsInput.Update(msg)
+				}
+			}
+			return m, cmd
+		}
+		
+		// Handle global keybindings for non-form views
 		switch {
 		case key.Matches(message, m.keys.Quit):
 			if m.watcher != nil {
@@ -286,16 +391,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case taskListView:
 				m.state = projectListView
 				m.selectedProject = ""
-
-				return m, nil
-
-			case newTaskFormView:
-				m.state = taskListView
-				m.nameInput.SetValue("")
-				m.partsInput.SetValue("")
-				m.focusedInput = 0
-				m.nameInput.Focus()
-				m.partsInput.Blur()
 
 				return m, nil
 
@@ -353,27 +448,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				}
 
-			case newTaskFormView:
-				taskName := strings.TrimSpace(m.nameInput.Value())
-				partsStr := strings.TrimSpace(m.partsInput.Value())
-
-				if taskName == "" || partsStr == "" {
-					return m, nil
-				}
-
-				numParts, err := strconv.Atoi(partsStr)
-				if err != nil || numParts < 1 {
-					return m, nil
-				}
-
-				return m, createTask(m, taskName, numParts)
-
 			default:
 				return m, nil
 			}
 
-		case key.Matches(message, m.keys.NewTask):
-			if m.state == taskListView {
+		case key.Matches(message, m.keys.NewProject), key.Matches(message, m.keys.NewTask):
+			// Both keys use 'n', differentiate by state
+			if m.state == projectListView {
+				m.state = newProjectFormView
+
+				// Get last project name and strip year
+				defaultName := ""
+				items := m.projects.Items()
+				if len(items) > 0 {
+					lastProject := items[len(items)-1].(item)
+					defaultName = stripYear(string(lastProject))
+				}
+
+				m.nameInput.SetValue(defaultName)
+				m.nameInput.Focus()
+				return m, nil
+			} else if m.state == taskListView {
 				m.state = newTaskFormView
 
 				// Get last task name and strip number
@@ -389,32 +484,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.focusedInput = 0
 				m.nameInput.Focus()
 				m.partsInput.Blur()
-				return m, nil
-			}
-
-		case key.Matches(message, m.keys.NextField):
-			if m.state == newTaskFormView {
-				m.focusedInput = (m.focusedInput + 1) % 2
-				if m.focusedInput == 0 {
-					m.nameInput.Focus()
-					m.partsInput.Blur()
-				} else {
-					m.nameInput.Blur()
-					m.partsInput.Focus()
-				}
-				return m, nil
-			}
-
-		case key.Matches(message, m.keys.PrevField):
-			if m.state == newTaskFormView {
-				m.focusedInput = (m.focusedInput - 1 + 2) % 2
-				if m.focusedInput == 0 {
-					m.nameInput.Focus()
-					m.partsInput.Blur()
-				} else {
-					m.nameInput.Blur()
-					m.partsInput.Focus()
-				}
 				return m, nil
 			}
 		}
@@ -457,6 +526,30 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.tasks.SetItems(taskItems)
 
 		return m, tea.Batch(runTask(m), watchTaskDir(m), m.spinner.Tick)
+
+	case projectCreatedMessage:
+		projectName := string(message)
+		m.selectedProject = projectName
+		m.state = taskListView
+
+		// Refresh project list
+		projects := getSubDirectories(m.workingDirectory)
+		projectItems := make([]list.Item, len(projects))
+		for i, p := range projects {
+			projectItems[i] = item(p)
+		}
+		m.projects.SetItems(projectItems)
+
+		// Load tasks for new project (will be empty initially)
+		taskPath := filepath.Join(m.workingDirectory, m.selectedProject)
+		tasks := getSubDirectories(taskPath)
+		taskItems := make([]list.Item, len(tasks))
+		for i, t := range tasks {
+			taskItems[i] = item(t)
+		}
+		m.tasks.SetItems(taskItems)
+
+		return m, nil
 
 	case buildOutputMessage:
 		m.loading = false
@@ -503,12 +596,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.projects, cmd = m.projects.Update(msg)
 	case taskListView:
 		m.tasks, cmd = m.tasks.Update(msg)
-	case newTaskFormView:
-		if m.focusedInput == 0 {
-			m.nameInput, cmd = m.nameInput.Update(msg)
-		} else {
-			m.partsInput, cmd = m.partsInput.Update(msg)
-		}
 	case taskRunningView:
 		if m.loading {
 			var spinnerCmd tea.Cmd
@@ -677,6 +764,8 @@ func (m model) View() string {
 		mainPanel = m.projects.View()
 	case taskListView:
 		mainPanel = m.tasks.View()
+	case newProjectFormView:
+		mainPanel = renderNewProjectForm(m)
 	case newTaskFormView:
 		mainPanel = renderNewTaskForm(m)
 	case taskRunningView:
@@ -772,6 +861,28 @@ func renderNewTaskForm(m model) string {
 	return builder.String()
 }
 
+func renderNewProjectForm(m model) string {
+	var builder strings.Builder
+	
+	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Create New Project"))
+	builder.WriteString("\n\n")
+	
+	builder.WriteString("Project name (e.g., advent-of-code-2026, everybody-codes-2026):\n")
+	builder.WriteString(m.nameInput.View())
+	builder.WriteString("\n\n")
+	
+	builder.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("Press Enter to create, Esc to cancel"))
+	
+	return builder.String()
+}
+
+func stripYear(projectName string) string {
+	// Remove trailing year from project names
+	// Examples: "advent-of-code-2025" -> "advent-of-code-", "flipflop-codes-2025" -> "flipflop-codes-"
+	result := strings.TrimRight(projectName, "0123456789")
+	return result
+}
+
 func createTask(m model, taskName string, numParts int) tea.Cmd {
 	return func() tea.Msg {
 		taskDir := filepath.Join(m.workingDirectory, m.selectedProject, taskName)
@@ -861,6 +972,53 @@ func createTask(m model, taskName string, numParts int) tea.Cmd {
 		}
 
 		return taskCreatedMessage(taskName)
+	}
+}
+
+func createProject(m model, projectName string) tea.Cmd {
+	return func() tea.Msg {
+		projectDir := filepath.Join(m.workingDirectory, projectName)
+		
+		// Create project directory
+		if err := os.MkdirAll(projectDir, 0755); err != nil {
+			log.Printf("Error creating project directory: %v\n", err)
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error creating project directory: %v", err),
+				isError: true,
+			}
+		}
+		
+		// Create inputs directory
+		inputsDir := filepath.Join(projectDir, "inputs")
+		if err := os.MkdirAll(inputsDir, 0755); err != nil {
+			log.Printf("Error creating inputs directory: %v\n", err)
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error creating inputs directory: %v", err),
+				isError: true,
+			}
+		}
+		
+		// Create inputs.go from template
+		inputsGoPath := filepath.Join(inputsDir, "inputs.go")
+		tmplPath := filepath.Join(m.workingDirectory, "inputs_template.tmpl")
+		tmplContent, err := os.ReadFile(tmplPath)
+		if err != nil {
+			log.Printf("Error reading inputs template: %v\n", err)
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error reading inputs template: %v", err),
+				isError: true,
+			}
+		}
+		
+		if err := os.WriteFile(inputsGoPath, tmplContent, 0644); err != nil {
+			log.Printf("Error creating inputs.go: %v\n", err)
+			return buildOutputMessage{
+				output:  fmt.Sprintf("Error creating inputs.go: %v", err),
+				isError: true,
+			}
+		}
+		
+		return projectCreatedMessage(projectName)
 	}
 }
 
