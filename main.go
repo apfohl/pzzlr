@@ -32,6 +32,8 @@ type buildOutputMessage struct {
 type taskOutputMessage ipc.TaskOutput
 type watcherReadyMessage *fsnotify.Watcher
 type fileChangeMessage string
+type taskCancelledMessage struct{}
+type taskStartedMessage *exec.Cmd
 
 type viewState int
 
@@ -55,6 +57,7 @@ type model struct {
 	taskOutput       ipc.TaskOutput
 	watcher          *fsnotify.Watcher
 	fileChanged      chan struct{}
+	runningCmd       *exec.Cmd
 	keys             keyMap
 	help             help.Model
 	width            int
@@ -62,21 +65,35 @@ type model struct {
 }
 
 type keyMap struct {
-	Up    key.Binding
-	Down  key.Binding
-	Enter key.Binding
-	Back  key.Binding
-	Quit  key.Binding
+	Up     key.Binding
+	Down   key.Binding
+	Enter  key.Binding
+	Back   key.Binding
+	Cancel key.Binding
+	Quit   key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Enter, k.Back, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Enter, k.Back, k.Cancel, k.Quit}
+}
+
+func (k keyMap) ShortHelpForState(state viewState, loading bool) []key.Binding {
+	bindings := []key.Binding{k.Up, k.Down}
+	if state != taskRunningView {
+		bindings = append(bindings, k.Enter)
+	}
+	bindings = append(bindings, k.Back)
+	if state == taskRunningView && loading {
+		bindings = append(bindings, k.Cancel)
+	}
+	bindings = append(bindings, k.Quit)
+	return bindings
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Enter},
-		{k.Back, k.Quit},
+		{k.Back, k.Cancel, k.Quit},
 	}
 }
 
@@ -102,6 +119,10 @@ func init() {
 		Back: key.NewBinding(
 			key.WithKeys("esc", "backspace"),
 			key.WithHelp("esc", "back"),
+		),
+		Cancel: key.NewBinding(
+			key.WithKeys("c"),
+			key.WithHelp("c", "cancel"),
 		),
 		Quit: key.NewBinding(
 			key.WithKeys("ctrl+c", "q"),
@@ -228,16 +249,34 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.watcher = nil
 				}
 
+				if m.runningCmd != nil && m.runningCmd.Process != nil {
+					_ = m.runningCmd.Process.Kill()
+				}
+
 				m.state = taskListView
 				m.selectedTask = ""
 				m.buildOutput = ""
 				m.taskOutput = ipc.TaskOutput{}
+				m.runningCmd = nil
 
 				return m, nil
 
 			default:
 				return m, nil
 			}
+
+		case key.Matches(message, m.keys.Cancel):
+			if m.state == taskRunningView && m.loading && m.runningCmd != nil {
+				if m.runningCmd.Process != nil {
+					if err := m.runningCmd.Process.Kill(); err != nil {
+						log.Printf("Error killing process: %v\n", err)
+					}
+				}
+				return m, func() tea.Msg {
+					return taskCancelledMessage{}
+				}
+			}
+			return m, nil
 
 		case key.Matches(message, m.keys.Enter):
 			switch m.state {
@@ -307,6 +346,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fileChangeMessage:
 		m.loading = true
 		return m, tea.Batch(runTask(m), m.spinner.Tick)
+
+	case taskCancelledMessage:
+		m.loading = false
+		m.runningCmd = nil
+		m.buildOutput = "Task cancelled"
+		m.viewport.SetContent(m.buildOutput)
+		m.taskOutput = ipc.TaskOutput{}
+		return m, nil
+
+	case taskStartedMessage:
+		m.runningCmd = message
+		return m, nil
 	}
 
 	var cmd tea.Cmd
@@ -341,9 +392,21 @@ func runTask(m model) tea.Cmd {
 		var stdout, stderr bytes.Buffer
 		command.Stdout = &stdout
 		command.Stderr = &stderr
+
+		// Send command reference immediately
+		program.Send(taskStartedMessage(command))
+
 		err := command.Run()
 
+		// Clear command reference when done
+		program.Send(taskStartedMessage(nil))
+
 		if err != nil {
+			// Check if it was killed (cancelled)
+			if command.ProcessState != nil && command.ProcessState.String() == "signal: killed" {
+				return nil // taskCancelledMessage already sent
+			}
+
 			output := stderr.String()
 			if output == "" {
 				output = stdout.String()
@@ -482,7 +545,7 @@ func (m model) View() string {
 	solutionPanel := renderSolutions(m.taskOutput)
 	timingPanel := renderTimings(m.taskOutput)
 
-	helpView := m.help.ShortHelpView(m.keys.ShortHelp())
+	helpView := m.help.ShortHelpView(m.keys.ShortHelpForState(m.state, m.loading))
 	helpHeight := lipgloss.Height(helpView)
 
 	sideHeight := m.height - 4 - helpHeight
