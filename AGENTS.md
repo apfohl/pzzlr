@@ -5,11 +5,13 @@ Agent guide for working in the **pzzlr** codebase - a programming puzzle solving
 ## Project Overview
 
 **pzzlr** is a Go-based terminal UI application for solving programming puzzles from:
+
 - Advent of Code (2023, 2024, 2025)
 - Everybody Codes (2025)
 - FlipFlop Codes (2025)
 
 The project uses:
+
 - Go 1.25.5
 - Bubble Tea TUI framework (charmbracelet/bubbletea, bubbles, lipgloss)
 - File watching with fsnotify
@@ -18,6 +20,7 @@ The project uses:
 ## Architecture
 
 ### Main Application (`main.go`)
+
 - TUI application with three views: project list → task list → task running
 - Uses Bubble Tea Model-View-Update pattern
 - File watcher that auto-rebuilds tasks on `.go` file changes
@@ -48,11 +51,13 @@ pzzlr/
     └── puzzleXX/main.go
 ```
 
-**Important**: The `library` directory and `inputs` directories are excluded from the TUI project list (see `getSubDirectories()` in `main.go:164-178`).
+**Important**: The `library` directory and `inputs` directories are excluded from the TUI project list (see
+`getSubDirectories()` in `main.go:164-178`).
 
 ## Commands
 
 ### Build and Run
+
 ```bash
 # Build the main TUI application
 go build -o pzzlr
@@ -68,6 +73,7 @@ go run main.go
 ```
 
 ### Dependencies
+
 ```bash
 # Install/update dependencies
 go mod download
@@ -77,10 +83,13 @@ go mod tidy
 ```
 
 ### Testing
+
 No test suite currently exists in the codebase.
 
 ### Linting
+
 No explicit linter configuration exists. The LSP shows some hints:
+
 - Prefers `fmt.Fprintf` over `WriteString(fmt.Sprintf(...))`
 - Suggests using `range` over int for simple loops (Go 1.22+)
 - Suggests `SplitSeq` over `strings.Split` for efficiency
@@ -126,6 +135,7 @@ func main() {
 ```
 
 **Critical requirements**:
+
 1. Package must be `main` with a `main()` function
 2. Each part must be a `func() string` (no parameters, returns string)
 3. Must call `task.Run([]task.Part{...})` in main
@@ -136,6 +146,7 @@ func main() {
 ### Library Usage
 
 #### Reading Input Files
+
 ```go
 import (
 	"github.com/apfohl/pzzlr/<project>/inputs"
@@ -153,6 +164,7 @@ firstLine := seq.First(files.Lines(inputs.Inputs, "filename.txt"))
 ```
 
 #### Sequence Utilities
+
 ```go
 import "github.com/apfohl/pzzlr/library/seq"
 
@@ -175,6 +187,7 @@ first := seq.First(someSeq2)
 ```
 
 #### Data Structures
+
 ```go
 import "github.com/apfohl/pzzlr/library/structures"
 
@@ -208,6 +221,7 @@ The TUI expects JSON output on stdout with this exact structure:
 ### File Watching Behavior
 
 The TUI watches puzzle directories for `.go` file changes and automatically reruns tasks:
+
 - Only watches for `fsnotify.Write` and `fsnotify.Create` events
 - Only reacts to `.go` file extensions
 - Has a 100ms debounce to avoid multiple rapid rebuilds
@@ -226,19 +240,21 @@ The TUI watches puzzle directories for `.go` file changes and automatically reru
 ### Adding New Puzzle Inputs
 
 1. Place input file in the appropriate `inputs/` directory:
-   - `advent-of-code-YYYY/inputs/dayXX.txt`
-   - `everybody-codes-YYYY/inputs/everybody_codes_e2025_qXX_pY.txt`
-   - `flipflop-codes-YYYY/inputs/puzzleXX.txt`
+    - `advent-of-code-YYYY/inputs/dayXX.txt`
+    - `everybody-codes-YYYY/inputs/everybody_codes_e2025_qXX_pY.txt`
+    - `flipflop-codes-YYYY/inputs/puzzleXX.txt`
 
 2. The `inputs.go` in each project uses `//go:embed *.txt` to embed all `.txt` files
 
 3. Reference in code:
+
 ```go
 import "github.com/apfohl/pzzlr/<project>/inputs"
 files.Lines(inputs.Inputs, "dayXX.txt")
 ```
 
 **Note**: Input files follow different naming conventions:
+
 - **Advent of Code**: `day01.txt`, `day02.txt`, etc.
 - **Everybody Codes**: `everybody_codes_e2025_q01_p1.txt` (quest + part)
 - **FlipFlop Codes**: `puzzle01.txt`, `demo.txt`
@@ -248,6 +264,7 @@ files.Lines(inputs.Inputs, "dayXX.txt")
 ### Step-by-Step
 
 1. **Create directory structure**:
+
 ```bash
 mkdir -p <project>/dayXX
 # or questXX, puzzleXX depending on project
@@ -258,6 +275,7 @@ mkdir -p <project>/dayXX
 3. **Add input file** to `<project>/inputs/dayXX.txt`
 
 4. **Test directly**:
+
 ```bash
 cd <project>/dayXX
 go run main.go
@@ -313,18 +331,28 @@ go run main.go
 ## Important Gotchas
 
 ### 1. **Directory Filtering in TUI**
-The main TUI excludes `library` and `inputs` directories from the project list. If you add new shared directories, they'll show up as projects unless you update `getSubDirectories()` in `main.go:172`.
+
+The main TUI excludes `library` and `inputs` directories from the project list. If you add new shared directories,
+they'll show up as projects unless you update `getSubDirectories()` in `main.go:172`.
 
 ### 2. **Embedded File System**
-Input files are embedded at compile time. If you add new `.txt` files to an `inputs/` directory, you don't need to update `inputs.go` (the `//go:embed *.txt` directive catches them), but you must rebuild the puzzle solution for it to see the new files.
+
+Input files are embedded at compile time. If you add new `.txt` files to an `inputs/` directory, you don't need to
+update `inputs.go` (the `//go:embed *.txt` directive catches them), but you must rebuild the puzzle solution for it to
+see the new files.
 
 ### 3. **stdout is for JSON Only**
-Puzzle solutions must only output the JSON result to stdout. Use `log.Printf()` for debugging (it goes to stderr), not `fmt.Println()`. The TUI parses stdout as JSON.
+
+Puzzle solutions must only output the JSON result to stdout. Use `log.Printf()` for debugging (it goes to stderr), not
+`fmt.Println()`. The TUI parses stdout as JSON.
 
 ### 4. **Iterator Pattern**
-The codebase heavily uses Go 1.23+ iterators (`iter.Seq`, `iter.Seq2`). When working with `files.Lines()` or `seq.Map()`, remember these return iterators, not slices.
+
+The codebase heavily uses Go 1.23+ iterators (`iter.Seq`, `iter.Seq2`). When working with `files.Lines()` or
+`seq.Map()`, remember these return iterators, not slices.
 
 To collect into a slice:
+
 ```go
 var lines []string
 for _, line := range files.Lines(inputs.Inputs, "file.txt") {
@@ -333,7 +361,9 @@ for _, line := range files.Lines(inputs.Inputs, "file.txt") {
 ```
 
 ### 5. **Task Execution Timing**
+
 The task runner measures execution time in **microseconds** and includes:
+
 - The actual solution computation
 - Any file I/O
 - JSON marshaling overhead is **excluded** (happens after timing)
@@ -341,10 +371,14 @@ The task runner measures execution time in **microseconds** and includes:
 Times are displayed in the TUI as milliseconds (divided by 1000.0).
 
 ### 6. **File Watching Only Tracks Current Task**
-When you navigate back from a running task, the watcher is closed. Navigating to a different task sets up a new watcher for that directory. There's no global watching of all puzzle directories.
+
+When you navigate back from a running task, the watcher is closed. Navigating to a different task sets up a new watcher
+for that directory. There's no global watching of all puzzle directories.
 
 ### 7. **Project Naming Convention**
+
 Projects follow the pattern `<event>-<year>`:
+
 - `advent-of-code-2025`
 - `everybody-codes-2025`
 - `flipflop-codes-2025`
@@ -352,7 +386,9 @@ Projects follow the pattern `<event>-<year>`:
 This is hardcoded in import paths. Don't use underscores or different separators.
 
 ### 8. **No Tests = Manual Verification**
-There's no automated testing. You must verify solutions manually against expected outputs. Consider adding example inputs to test with before running on full inputs.
+
+There's no automated testing. You must verify solutions manually against expected outputs. Consider adding example
+inputs to test with before running on full inputs.
 
 ## Common Tasks
 
@@ -387,6 +423,7 @@ func solvePart1() string {
 ```
 
 Run directly to see logs:
+
 ```bash
 cd <project>/<task>
 go run main.go 2>&1 | head
@@ -420,16 +457,17 @@ func solvePart1() string {
 - **Module**: `github.com/apfohl/pzzlr`
 - **Go version**: 1.25.5 (requires 1.23+ for iterator support)
 - **Key dependencies**:
-  - `github.com/charmbracelet/bubbletea` - TUI framework
-  - `github.com/charmbracelet/bubbles` - TUI components
-  - `github.com/charmbracelet/lipgloss` - Terminal styling
-  - `github.com/fsnotify/fsnotify` - File watching
+    - `github.com/charmbracelet/bubbletea` - TUI framework
+    - `github.com/charmbracelet/bubbles` - TUI components
+    - `github.com/charmbracelet/lipgloss` - Terminal styling
+    - `github.com/fsnotify/fsnotify` - File watching
 
 No external dependencies for puzzle solving (standard library only).
 
 ## Git Workflow
 
 The `.gitignore` excludes:
+
 - Compiled binary: `pzzlr`
 - Standard Go build artifacts: `*.exe`, `*.so`, `*.dylib`
 - Test artifacts: `*.test`, `*.out`, coverage files
@@ -439,7 +477,8 @@ The `.gitignore` excludes:
 ## Code Style
 
 - **Formatting**: Use `gofmt` (standard Go formatting)
-- **Error handling**: Most puzzle code uses simple error ignoring (`_`) since puzzle inputs are trusted. For library code, prefer proper error handling with `log.Printf()`.
+- **Error handling**: Most puzzle code uses simple error ignoring (`_`) since puzzle inputs are trusted. For library
+  code, prefer proper error handling with `log.Printf()`.
 - **Comments**: Minimal. Code should be self-documenting. Add comments for non-obvious algorithms.
 - **Line length**: No hard limit, but keep reasonable (<120 chars)
 - **Imports**: Group standard library, then external, then local (gofmt handles this)

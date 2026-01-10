@@ -73,13 +73,13 @@ type model struct {
 }
 
 type keyMap struct {
-	Up       key.Binding
-	Down     key.Binding
-	Enter    key.Binding
-	Back     key.Binding
-	Cancel   key.Binding
-	Quit     key.Binding
-	NewTask  key.Binding
+	Up        key.Binding
+	Down      key.Binding
+	Enter     key.Binding
+	Back      key.Binding
+	Cancel    key.Binding
+	Quit      key.Binding
+	NewTask   key.Binding
 	NextField key.Binding
 	PrevField key.Binding
 }
@@ -240,6 +240,13 @@ func getSubDirectories(path string) []string {
 	return directories
 }
 
+func stripNumber(taskName string) string {
+	// Remove trailing numbers from task names
+	// Examples: "day01" -> "day", "quest12" -> "quest", "puzzle99" -> "puzzle"
+	result := strings.TrimRight(taskName, "0123456789")
+	return result
+}
+
 func (m model) Init() tea.Cmd {
 	return nil
 }
@@ -368,7 +375,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key.Matches(message, m.keys.NewTask):
 			if m.state == taskListView {
 				m.state = newTaskFormView
-				m.nameInput.SetValue("")
+
+				// Get last task name and strip number
+				defaultName := ""
+				items := m.tasks.Items()
+				if len(items) > 0 {
+					lastTask := items[len(items)-1].(item)
+					defaultName = stripNumber(string(lastTask))
+				}
+
+				m.nameInput.SetValue(defaultName)
 				m.partsInput.SetValue("")
 				m.focusedInput = 0
 				m.nameInput.Focus()
@@ -739,27 +755,27 @@ func renderTimings(output ipc.TaskOutput) string {
 
 func renderNewTaskForm(m model) string {
 	var builder strings.Builder
-	
+
 	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Create New Task"))
 	builder.WriteString("\n\n")
-	
+
 	builder.WriteString("Task name:\n")
 	builder.WriteString(m.nameInput.View())
 	builder.WriteString("\n\n")
-	
+
 	builder.WriteString("Number of parts:\n")
 	builder.WriteString(m.partsInput.View())
 	builder.WriteString("\n\n")
-	
+
 	builder.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("Press Enter to create, Esc to cancel"))
-	
+
 	return builder.String()
 }
 
 func createTask(m model, taskName string, numParts int) tea.Cmd {
 	return func() tea.Msg {
 		taskDir := filepath.Join(m.workingDirectory, m.selectedProject, taskName)
-		
+
 		// Create task directory
 		if err := os.MkdirAll(taskDir, 0755); err != nil {
 			log.Printf("Error creating task directory: %v\n", err)
@@ -768,19 +784,19 @@ func createTask(m model, taskName string, numParts int) tea.Cmd {
 				isError: true,
 			}
 		}
-		
+
 		// Determine input file name based on project
 		inputFile := taskName + ".txt"
 		if strings.Contains(m.selectedProject, "advent-of-code") {
 			inputFile = taskName + ".txt"
 		} else if strings.Contains(m.selectedProject, "everybody-codes") {
-			inputFile = fmt.Sprintf("everybody_codes_e%s_%s_p1.txt", 
-				strings.TrimPrefix(m.selectedProject, "everybody-codes-"), 
+			inputFile = fmt.Sprintf("everybody_codes_e%s_%s_p1.txt",
+				strings.TrimPrefix(m.selectedProject, "everybody-codes-"),
 				taskName)
 		} else if strings.Contains(m.selectedProject, "flipflop-codes") {
 			inputFile = taskName + ".txt"
 		}
-		
+
 		// Parse template
 		tmplPath := filepath.Join(m.workingDirectory, "task_template.tmpl")
 		tmpl, err := template.ParseFiles(tmplPath)
@@ -791,13 +807,13 @@ func createTask(m model, taskName string, numParts int) tea.Cmd {
 				isError: true,
 			}
 		}
-		
+
 		// Create parts slice
 		parts := make([]int, numParts)
 		for i := range parts {
 			parts[i] = i + 1
 		}
-		
+
 		// Prepare template data
 		data := struct {
 			Project   string
@@ -808,7 +824,7 @@ func createTask(m model, taskName string, numParts int) tea.Cmd {
 			InputFile: inputFile,
 			Parts:     parts,
 		}
-		
+
 		// Create main.go
 		mainPath := filepath.Join(taskDir, "main.go")
 		f, err := os.Create(mainPath)
@@ -820,7 +836,7 @@ func createTask(m model, taskName string, numParts int) tea.Cmd {
 			}
 		}
 		defer f.Close()
-		
+
 		if err := tmpl.Execute(f, data); err != nil {
 			log.Printf("Error executing template: %v\n", err)
 			return buildOutputMessage{
@@ -828,14 +844,14 @@ func createTask(m model, taskName string, numParts int) tea.Cmd {
 				isError: true,
 			}
 		}
-		
+
 		// Create empty input file
 		inputsDir := filepath.Join(m.workingDirectory, m.selectedProject, "inputs")
 		if err := os.MkdirAll(inputsDir, 0755); err != nil {
 			log.Printf("Error creating inputs directory: %v\n", err)
 			// Don't fail on this, continue
 		}
-		
+
 		inputPath := filepath.Join(inputsDir, inputFile)
 		if _, err := os.Stat(inputPath); os.IsNotExist(err) {
 			if err := os.WriteFile(inputPath, []byte(""), 0644); err != nil {
@@ -843,7 +859,7 @@ func createTask(m model, taskName string, numParts int) tea.Cmd {
 				// Don't fail on this, continue
 			}
 		}
-		
+
 		return taskCreatedMessage(taskName)
 	}
 }
