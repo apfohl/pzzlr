@@ -192,12 +192,14 @@ func initialModel() model {
 
 	projectList := list.New(projectItems, d, 0, 0)
 	projectList.Title = "Projects"
+	projectList.SetShowTitle(false)
 	projectList.SetShowHelp(false)
 	projectList.KeyMap.Quit.SetEnabled(false)
 	projectList.KeyMap.Filter.SetEnabled(false)
 
 	taskList := list.New([]list.Item{}, d, 0, 0)
 	taskList.Title = "Tasks"
+	taskList.SetShowTitle(false)
 	taskList.SetShowHelp(false)
 	taskList.KeyMap.Filter.SetEnabled(false)
 	taskList.KeyMap.Quit.SetEnabled(false)
@@ -762,15 +764,19 @@ func (m model) render() string {
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("63"))
 
-	var mainPanel string
+	var mainTitle, mainPanel string
 	switch m.state {
 	case projectListView:
+		mainTitle = m.projects.Title
 		mainPanel = m.projects.View()
 	case taskListView:
+		mainTitle = m.tasks.Title
 		mainPanel = m.tasks.View()
 	case newProjectFormView:
+		mainTitle = "Create New Project"
 		mainPanel = renderNewProjectForm(m)
 	case newTaskFormView:
+		mainTitle = "Create New Task"
 		mainPanel = renderNewTaskForm(m)
 	case taskRunningView:
 		if m.loading {
@@ -790,17 +796,9 @@ func (m model) render() string {
 	solutionHeight := sideHeight / 2
 	timingHeight := sideHeight - solutionHeight
 
-	solutionBox := sideStyle.
-		Height(solutionHeight).
-		Render(solutionPanel)
-
-	timingBox := sideStyle.
-		Height(timingHeight).
-		Render(timingPanel)
-
-	mainBox := mainStyle.
-		Height(m.height - 2 - helpHeight).
-		Render(mainPanel)
+	solutionBox := renderPanel(sideStyle.Height(solutionHeight), "Solutions", solutionPanel)
+	timingBox := renderPanel(sideStyle.Height(timingHeight), "Timings", timingPanel)
+	mainBox := renderPanel(mainStyle.Height(m.height-2-helpHeight), mainTitle, mainPanel)
 
 	sidePanel := lipgloss.JoinVertical(lipgloss.Top, solutionBox, timingBox)
 
@@ -809,13 +807,28 @@ func (m model) render() string {
 	return lipgloss.JoinVertical(lipgloss.Top, content, helpView)
 }
 
+func renderPanel(style lipgloss.Style, title, content string) string {
+	panel := style.Render(content)
+	top, _, _ := strings.Cut(panel, "\n")
+	const titleOffset = 2
+	titleWidth := lipgloss.Width(top) - titleOffset - 3
+	if title == "" || titleWidth < 1 {
+		return panel
+	}
+
+	heading := lipgloss.NewStyle().Bold(true).MaxWidth(titleWidth).Render(title)
+	return lipgloss.NewCompositor(
+		lipgloss.NewLayer(panel),
+		lipgloss.NewLayer(" "+heading+" ").X(titleOffset).Z(1),
+	).Render()
+}
+
 func renderSolutions(output ipc.TaskOutput) string {
 	if len(output.Parts) == 0 {
 		return "No solutions yet..."
 	}
 
 	var builder strings.Builder
-	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Solutions") + "\n\n")
 
 	for _, part := range output.Parts {
 		builder.WriteString(fmt.Sprintf("%s: %s\n",
@@ -833,7 +846,6 @@ func renderTimings(output ipc.TaskOutput) string {
 	}
 
 	var builder strings.Builder
-	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Timings") + "\n\n")
 
 	for _, part := range output.Parts {
 		ms := float64(part.Duration) / 1000.0
@@ -848,9 +860,6 @@ func renderTimings(output ipc.TaskOutput) string {
 
 func renderNewTaskForm(m model) string {
 	var builder strings.Builder
-
-	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Create New Task"))
-	builder.WriteString("\n\n")
 
 	builder.WriteString("Task name:\n")
 	builder.WriteString(m.nameInput.View())
@@ -867,9 +876,6 @@ func renderNewTaskForm(m model) string {
 
 func renderNewProjectForm(m model) string {
 	var builder strings.Builder
-
-	builder.WriteString(lipgloss.NewStyle().Bold(true).Render("Create New Project"))
-	builder.WriteString("\n\n")
 
 	builder.WriteString("Project name (e.g., advent-of-code-2026, everybody-codes-2026):\n")
 	builder.WriteString(m.nameInput.View())
