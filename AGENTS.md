@@ -12,8 +12,8 @@ Agent guide for working in the **pzzlr** codebase - a programming puzzle solving
 
 The project uses:
 
-- Go 1.25.5
-- Bubble Tea TUI framework (charmbracelet/bubbletea, bubbles, lipgloss)
+- Go 1.26.11
+- Charm v2 libraries (Bubble Tea, Bubbles, and Lip Gloss)
 - File watching with fsnotify
 - Embedded file system for puzzle inputs
 
@@ -455,11 +455,11 @@ func solvePart1() string {
 ## Module and Dependencies
 
 - **Module**: `github.com/apfohl/pzzlr`
-- **Go version**: 1.25.5 (requires 1.23+ for iterator support)
+- **Go version**: 1.26.11
 - **Key dependencies**:
-    - `github.com/charmbracelet/bubbletea` - TUI framework
-    - `github.com/charmbracelet/bubbles` - TUI components
-    - `github.com/charmbracelet/lipgloss` - Terminal styling
+    - `charm.land/bubbletea/v2` - TUI framework
+    - `charm.land/bubbles/v2` - TUI components
+    - `charm.land/lipgloss/v2` - Terminal styling
     - `github.com/fsnotify/fsnotify` - File watching
 
 No external dependencies for puzzle solving (standard library only).

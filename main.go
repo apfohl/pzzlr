@@ -13,14 +13,14 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/charmbracelet/bubbles/help"
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/list"
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/apfohl/pzzlr/library/ipc"
@@ -210,19 +210,19 @@ func initialModel() model {
 	nameInput.Placeholder = "Task name (e.g., day01, quest01, puzzle01)"
 	nameInput.Focus()
 	nameInput.CharLimit = 50
-	nameInput.Width = 50
+	nameInput.SetWidth(50)
 
 	partsInput := textinput.New()
 	partsInput.Placeholder = "Number of parts (e.g., 2)"
 	partsInput.CharLimit = 2
-	partsInput.Width = 50
+	partsInput.SetWidth(50)
 
 	return model{
 		state:            projectListView,
 		workingDirectory: workingDirectory,
 		projects:         projectList,
 		tasks:            taskList,
-		viewport:         viewport.New(0, 0),
+		viewport:         viewport.New(),
 		spinner:          s,
 		keys:             keys,
 		help:             help.New(),
@@ -274,12 +274,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		helpView := m.help.ShortHelpView(m.keys.ShortHelp())
 		helpHeight := lipgloss.Height(helpView)
 
-		m.viewport.Width = mainWidth - 4
-		m.viewport.Height = m.height - 2 - helpHeight - 2
+		m.viewport.SetWidth(mainWidth - 4)
+		m.viewport.SetHeight(m.height - 2 - helpHeight - 2)
 
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		// Handle input fields first in form views
 		if m.state == newProjectFormView || m.state == newTaskFormView {
 			// Let Quit and Back work globally
@@ -361,18 +361,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 
-			// Let all other keys pass through to the text input
-			var cmd tea.Cmd
-			if m.state == newProjectFormView {
-				m.nameInput, cmd = m.nameInput.Update(msg)
-			} else if m.state == newTaskFormView {
-				if m.focusedInput == 0 {
-					m.nameInput, cmd = m.nameInput.Update(msg)
-				} else {
-					m.partsInput, cmd = m.partsInput.Update(msg)
-				}
-			}
-			return m, cmd
+			return m.updateFormInput(msg)
 		}
 
 		// Handle global keybindings for non-form views
@@ -480,6 +469,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.partsInput.Blur()
 				return m, nil
 			}
+		}
+
+	case tea.PasteMsg:
+		if m.state == newProjectFormView || m.state == newTaskFormView {
+			return m.updateFormInput(msg)
 		}
 
 	case projectSelectedMessage:
@@ -602,6 +596,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	return m, cmd
+}
+
+func (m model) updateFormInput(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	if m.state == newTaskFormView && m.focusedInput == 1 {
+		m.partsInput, cmd = m.partsInput.Update(msg)
+	} else {
+		m.nameInput, cmd = m.nameInput.Update(msg)
+	}
 	return m, cmd
 }
 
@@ -733,7 +737,13 @@ func watchTaskDir(m model) tea.Cmd {
 	}
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+func (m model) render() string {
 	if m.width == 0 {
 		return "Loading..."
 	}
@@ -1017,7 +1027,7 @@ func createProject(m model, projectName string) tea.Cmd {
 }
 
 func main() {
-	program = tea.NewProgram(initialModel(), tea.WithAltScreen())
+	program = tea.NewProgram(initialModel())
 	if _, err := program.Run(); err != nil {
 		log.Fatalf("Error: %v\n", err)
 	}
