@@ -755,7 +755,6 @@ func (m model) render() string {
 
 	mainStyle := lipgloss.NewStyle().
 		Width(mainWidth - 2).
-		Height(m.height - 2).
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("63"))
 
@@ -779,6 +778,7 @@ func (m model) render() string {
 		mainTitle = "Create New Task"
 		mainPanel = renderNewTaskForm(m)
 	case taskRunningView:
+		mainTitle = m.selectedTask
 		if m.loading {
 			mainPanel = fmt.Sprintf("\n\n   %s Running task...", m.spinner.View())
 		} else {
@@ -792,13 +792,13 @@ func (m model) render() string {
 	helpView := m.help.ShortHelpView(m.keys.ShortHelpForState(m.state, m.loading))
 	helpHeight := lipgloss.Height(helpView)
 
-	sideHeight := m.height - 4 - helpHeight
-	solutionHeight := sideHeight / 2
-	timingHeight := sideHeight - solutionHeight
+	contentHeight := m.height - helpHeight
+	solutionHeight := contentHeight / 2
+	timingHeight := contentHeight - solutionHeight
 
 	solutionBox := renderPanel(sideStyle.Height(solutionHeight), "Solutions", solutionPanel)
 	timingBox := renderPanel(sideStyle.Height(timingHeight), "Timings", timingPanel)
-	mainBox := renderPanel(mainStyle.Height(m.height-2-helpHeight), mainTitle, mainPanel)
+	mainBox := renderPanel(mainStyle.Height(contentHeight), mainTitle, mainPanel)
 
 	sidePanel := lipgloss.JoinVertical(lipgloss.Top, solutionBox, timingBox)
 
